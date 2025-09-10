@@ -1,0 +1,24 @@
+# Logs & temp
+*.log
+logs/
+var/
+*.tmp
+*.swp
+
+# System
+.DS_Store
+Thumbs.db
+
+# Credentials (do NOT commit real keys)
+secrets*
+*.key
+*.pem
+/etc/telegraf/secrets
+
+# Python / tooling caches (future extensibility)
+__pycache__/
+*.pyc
+
+# Editor
+.vscode/
+.idea/
