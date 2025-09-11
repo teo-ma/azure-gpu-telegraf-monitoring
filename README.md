@@ -1,44 +1,56 @@
 # Azure NVIDIA GPU (T4) 监控 - 基于 Telegraf
 
-> 参考并致谢：本文方案思路参考了 Microsoft Tech Community 文章 “Comprehensive NVIDIA GPU Monitoring for Azure N-Series VMs using Telegraf with a …” (https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/comprehensive-nvidia-gpu-monitoring-for-azure-n-series-vms-using-telegraf-with-a/4257402)。本文为独立撰写的中文实践指南，未直接翻译或复制原文。
-> 适用范围：Global Azure 与 Azure 中国区 (Mooncake, 21V)。若无特别说明，两者步骤一致，差异主要体现在元数据/区域/公共云端点及 Log Analytics / Azure Monitor 域名上。
 
 ---
 ## 目录
-- [1. 为什么需要第三方开源组件监控 Azure GPU？](#1-为什么需要第三方开源组件监控-azure-gpu)
-- [2. 什么是 Telegraf？](#2-什么是-telegraf)
-- [3. 方案架构概览](#3-方案架构概览)
-  - [3.1 架构说明](#31-架构说明)
-  - [3.2 ASCII 架构图](#32-ascii-架构图)
-- [4. 配置指南](#4-配置指南)
-  - [4.1 前置条件](#41-前置条件)
-  - [4.2 安装 Telegraf](#42-安装-telegraf)
-  - [4.3 采集 GPU 指标方式选择](#43-采集-gpu-指标方式选择)
-  - [4.4 构造 nvidia-smi 查询](#44-构造-nvidia-smi-查询)
-  - [4.5 Telegraf 配置示例](#45-telegraf-配置示例)
-  - [4.6 输出到 Azure Monitor](#46-输出到-azure-monitor-log-analytics-方式)
-  - [4.7 systemd 单元（可选）](#47-systemd-单元可选)
-  - [4.8 Global 与 China 区差异总结](#48-global-与-china-区差异总结)
-  - [4.9 Kusto (KQL) 示例查询](#49-kusto-kql-示例查询)
-  - [4.10 验证步骤](#410-验证步骤)
-  - [4.11 常见问题 FAQ](#411-常见问题-faq)
-- [5. 参考与致谢](#5-参考与致谢)
-- [6. 后续扩展建议](#6-后续扩展建议)
+- [Azure NVIDIA GPU (T4) 监控 - 基于 Telegraf](#azure-nvidia-gpu-t4-监控---基于-telegraf)
+  - [目录](#目录)
+  - [1. 为什么需要第三方开源组件监控 Azure GPU？](#1-为什么需要第三方开源组件监控-azure-gpu)
+  - [2. 什么是 Telegraf？](#2-什么是-telegraf)
+  - [3. 方案架构概览](#3-方案架构概览)
+    - [3.1 架构说明](#31-架构说明)
+    - [3.2 ASCII 架构图](#32-ascii-架构图)
+  - [4. 配置指南](#4-配置指南)
+    - [4.1 前置条件](#41-前置条件)
+    - [4.2 安装 Telegraf](#42-安装-telegraf)
+    - [4.3 采集 GPU 指标方式选择](#43-采集-gpu-指标方式选择)
+    - [4.4 构造 nvidia-smi 查询](#44-构造-nvidia-smi-查询)
+    - [4.5 Telegraf 配置示例](#45-telegraf-配置示例)
+    - [4.6 输出到 Azure Monitor (Log Analytics) 方式](#46-输出到-azure-monitor-log-analytics-方式)
+      - [4.6.1 HTTP Data Collector 环境变量](#461-http-data-collector-环境变量)
+      - [4.6.2 `outputs.file` + AMA 自定义日志](#462-outputsfile--ama-自定义日志)
+      - [4.6.3 直接 HTTP 上传脚本 `/usr/local/bin/post_gpu_metrics.sh`](#463-直接-http-上传脚本-usrlocalbinpost_gpu_metricssh)
+    - [4.7 systemd 单元（可选）](#47-systemd-单元可选)
+    - [4.8 Global 与 China 区差异总结](#48-global-与-china-区差异总结)
+    - [4.9 Kusto (KQL) 示例](#49-kusto-kql-示例)
+    - [4.10 验证步骤](#410-验证步骤)
+    - [4.11 常见问题 (FAQ)](#411-常见问题-faq)
+  - [5. 参考与致谢](#5-参考与致谢)
+  - [6. 后续扩展建议](#6-后续扩展建议)
 
 ---
 ## 1. 为什么需要第三方开源组件监控 Azure GPU？
-Azure Monitor / Insights 对 GPU（尤其是利用率、显存占用、Encoder/Decoder、PCIe、显存带宽、温度、功耗、ECC 等）原生暴露有限；某些细粒度指标只在客体 OS 内通过 NVIDIA 驱动 (nvidia-smi / DCGM) 获取。通过引入轻量开源采集代理（如 Telegraf）可以：
-- 即插即用：单一二进制 + 插件配置，无需复杂编程。
-- 指标颗粒度深：抓取 GPU 核心利用率、显存使用、显存总量、计算模式、功耗、温度、风扇、进程级别显存占用（可选）。
-- 格式标准化：统一转成 Influx Line Protocol，再输出到 Azure Monitor（Log Analytics / Metrics / Event Hub / Storage 等）。
-- 可扩展：同一个代理同时收集 CPU、内存、磁盘、网络、高级系统指标，降低运维负担。
-- 多云/混合场景一致性：跨 Azure Global 与 China、甚至本地或其他云保持统一形态。
+### 背景：开源模型推动 AI 民主化
+近年来，开源大语言模型（如 LLaMA、Mistral、Qwen 等）与推理框架（如 vLLM、TensorRT-LLM、Transformers）的能力快速提升，大大降低了客户使用 AI 的门槛。企业和开发者无需专业的 AI 专家或机器学习工程师，即可在 Azure N 系列虚拟机上部署和管理高性能的 AI 模型推理平台。这种普及化趋势使得 GPU 推理监控变得更加重要且亟需简化。
 
-对 T4（NVIDIA Turing Tensor Core）型号的典型诉求：
-- 推理/训练任务 GPU 利用率波动是否符合期望？
-- 显存瓶颈是否出现（显存占用接近 16GB 上限）？
-- 热功耗是否接近限制导致降频？
-- 多租户/多进程是否发生资源争用？
+### 统一监控体验的重要性
+理想的监控方案应提供云服务组件的统一监控体验，将 CPU、GPU、内存、存储、网络等指标集成到同一平台。Azure Monitor 作为 Azure 原生监控服务，为客户提供了这种统一体验。然而，**默认情况下，Azure Monitor 无法直接监控 GPU 的关键指标**（如利用率、显存占用、温度、功耗、时钟频率等），这些细粒度指标只能通过客体 OS 内的 NVIDIA 驱动（nvidia-smi / DCGM）获取。
+
+### 解决方案：第三方开源组件集成
+本文提供的解决方案通过轻量级第三方开源监控组件（Telegraf）监控 Azure 上的 NVIDIA GPU，并将监控数据无缝集成到 Azure Monitor，实现：
+
+**技术优势：**
+- **即插即用**：单一二进制 + 插件配置，无需复杂编程或专业运维团队。
+- **指标全面**：抓取 GPU 核心利用率、显存使用、显存总量、计算模式、功耗、温度、风扇转速、进程级显存占用等。
+- **格式标准化**：统一转换为 Influx Line Protocol，输出到 Azure Monitor（Log Analytics / Metrics / Event Hub / Storage 等）。
+- **统一管理**：同一代理同时收集 CPU、内存、磁盘、网络、高级系统指标，降低运维复杂度。
+- **多云一致性**：跨 Azure Global 与 China、甚至本地或其他云保持统一监控形态。
+
+**针对 T4（NVIDIA Turing Tensor Core）的典型监控需求：**
+- **推理性能**：GPU 利用率波动是否符合模型推理预期？
+- **资源瓶颈**：显存占用是否接近 16GB 上限，影响并发推理？
+- **热管理**：温度和功耗是否接近限制导致性能降频？
+- **多租户场景**：多进程或多模型部署是否发生资源争用？
 
 ## 2. 什么是 Telegraf？
 Telegraf 是 InfluxData 开源的轻量级、插件驱动（inputs / processors / aggregators / outputs）数据采集代理：
