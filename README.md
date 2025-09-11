@@ -14,20 +14,26 @@
     - [3.1 架构说明](#31-架构说明)
     - [3.2 ASCII 架构图](#32-ascii-架构图)
   - [4. 配置指南](#4-配置指南)
-    - [4.1 前置条件](#41-前置条件)
+    - [4.1 前置条件与环境准备](#41-前置条件与环境准备)
+      - [4.1.1 Azure VM 创建](#411-azure-vm-创建)
+      - [4.1.2 安装 NVIDIA 驱动和 CUDA Toolkit](#412-安装-nvidia-驱动和-cuda-toolkit)
+      - [4.1.3 启用 VM 托管标识（推荐）](#413-启用-vm-托管标识推荐)
+      - [4.1.4 网络与访问验证](#414-网络与访问验证)
     - [4.2 安装 Telegraf](#42-安装-telegraf)
-    - [4.3 采集 GPU 指标方式选择](#43-采集-gpu-指标方式选择)
-    - [4.4 构造 nvidia-smi 查询](#44-构造-nvidia-smi-查询)
-    - [4.5 Telegraf 配置示例](#45-telegraf-配置示例)
-    - [4.6 输出到 Azure Monitor (Log Analytics) 方式](#46-输出到-azure-monitor-log-analytics-方式)
-      - [4.6.1 HTTP Data Collector 环境变量](#461-http-data-collector-环境变量)
-      - [4.6.2 `outputs.file` + AMA 自定义日志](#462-outputsfile--ama-自定义日志)
-      - [4.6.3 直接 HTTP 上传脚本 `/usr/local/bin/post_gpu_metrics.sh`](#463-直接-http-上传脚本-usrlocalbinpost_gpu_metricssh)
-    - [4.7 systemd 单元（可选）](#47-systemd-单元可选)
-    - [4.8 Global 与 China 区差异总结](#48-global-与-china-区差异总结)
-    - [4.9 Kusto (KQL) 示例](#49-kusto-kql-示例)
-    - [4.10 验证步骤](#410-验证步骤)
-    - [4.11 常见问题 (FAQ)](#411-常见问题-faq)
+    - [4.3 GPU 指标采集配置](#43-gpu-指标采集配置)
+      - [4.3.1 获取VM元数据信息](#431-获取vm元数据信息)
+      - [4.3.2 测试 GPU 访问](#432-测试-gpu-访问)
+    - [4.4 Telegraf 完整配置](#44-telegraf-完整配置)
+      - [4.4.1 主配置文件](#441-主配置文件)
+      - [4.4.2 环境变量配置](#442-环境变量配置)
+      - [4.4.3 日志目录准备](#443-日志目录准备)
+    - [4.5 启动和验证](#45-启动和验证)
+      - [4.5.1 配置测试](#451-配置测试)
+      - [4.5.2 启动服务](#452-启动服务)
+      - [4.5.3 验证数据收集](#453-验证数据收集)
+      - [4.5.4 GPU 负载测试](#454-gpu-负载测试)
+    - [4.6 Azure Monitor 集成验证](#46-azure-monitor-集成验证)
+      - [4.6.1 在 Azure 门户检查指标](#461-在-azure-门户检查指标)
   - [5. 参考与致谢](#5-参考与致谢)
   - [6. 后续扩展建议](#6-后续扩展建议)
 
@@ -213,26 +219,24 @@ sudo apt-get update && sudo apt-get install -y telegraf
 ```
 
 ### 4.3 GPU 指标采集配置
-#### 4.3.1 采集方式对比
-| 方式 | 适用性 | 优点 | 缺点 |
-|------|--------|------|------|
-| **inputs.nvidia_smi** | **推荐** | 内置插件、配置简单、性能稳定 | 需 Telegraf 1.18+ |
-| inputs.exec + nvidia-smi | 通用兼容 | 兼容老版本、灵活定制 | 需解析 CSV、性能略低 |
-| DCGM + inputs.prometheus | 高级监控 | 指标最丰富、企业级特性 | 配置复杂、资源消耗高 |
-
-#### 4.3.2 获取VM元数据信息
+#### 4.3.1 获取VM元数据信息
 ```bash
-# 获取 VM 信息（用于后续配置）
-RESOURCE_GROUP=$(curl -s -H Metadata:true --noproxy "*" "http://169.254.169.254/metadata/instance?api-version=2021-02-01" | python3 -c "import sys, json; print(json.load(sys.stdin)['compute']['resourceGroupName'])")
-SUBSCRIPTION_ID=$(curl -s -H Metadata:true --noproxy "*" "http://169.254.169.254/metadata/instance?api-version=2021-02-01" | python3 -c "import sys, json; print(json.load(sys.stdin)['compute']['subscriptionId'])")
-VM_NAME=$(curl -s -H Metadata:true --noproxy "*" "http://169.254.169.254/metadata/instance?api-version=2021-02-01" | python3 -c "import sys, json; print(json.load(sys.stdin)['compute']['name'])")
+# 手动设置 VM 信息（替换为您的实际值）
+export RESOURCE_GROUP="your-resource-group-name"
+export SUBSCRIPTION_ID="your-subscription-id"
+export VM_NAME="your-vm-name"
 
 echo "Resource Group: $RESOURCE_GROUP"
 echo "Subscription ID: $SUBSCRIPTION_ID"  
 echo "VM Name: $VM_NAME"
 ```
 
-#### 4.3.3 测试 GPU 访问
+**获取信息的方法：**
+- **资源组名称**：在 Azure 门户中查看 VM 所在的资源组
+- **订阅 ID**：在 Azure 门户 -> 订阅页面查看，或运行 `az account show --query id -o tsv`
+- **VM 名称**：在 Azure 门户中查看虚拟机名称
+
+#### 4.3.2 测试 GPU 访问
 ```bash
 # 验证 nvidia-smi 可用性
 nvidia-smi
@@ -324,46 +328,6 @@ sudo mkdir -p /var/log/telegraf
 sudo chown telegraf:telegraf /var/log/telegraf
 sudo chmod 755 /var/log/telegraf
 ```
-```
-[Service]
-EnvironmentFile=-/etc/telegraf/secrets
-```
-`/etc/telegraf/secrets`：
-```
-LA_WORKSPACE_ID=xxxx
-LA_SHARED_KEY=xxxx
-AZURE_CLOUD=Global   # 或 China
-```
-重启：
-```
-sudo systemctl daemon-reload
-sudo systemctl enable --now telegraf
-sudo systemctl status telegraf -n 50
-```
-
-### 4.8 Global 与 China 区差异总结
-| 项目 | Global | China (21V) |
-|------|--------|-------------|
-| Log Analytics 域 | `*.opinsights.azure.com` | `*.opinsights.azure.cn` |
-| Portal | portal.azure.com | portal.azure.cn |
-| 管理 API | management.azure.com | management.chinacloudapi.cn |
-| Grafana 托管 | 可用 | 需查区域支持 |
-| 时间同步 | 公共 NTP | 国内可达 NTP |
-
-### 4.9 Kusto (KQL) 示例
-```
-GpuMetrics_CL
-| where TimeGenerated > ago(1h)
-| summarize AvgGpuUtil = avg(util_gpu_pct_d) by bin(TimeGenerated, 5m), index_s
-| render timechart
-```
-```
-GpuMetrics_CL
-| where TimeGenerated > ago(30m)
-| extend MemUsedPct = iff(isnull(mem_used_pct_calc_d), mem_used_mb_d*100.0/mem_total_mb_d, mem_used_pct_calc_d)
-| summarize MaxMemPct = max(MemUsedPct) by index_s
-| top 5 by MaxMemPct desc
-```
 
 ### 4.5 启动和验证
 #### 4.5.1 配置测试
@@ -429,95 +393,6 @@ sudo tail -f /var/log/telegraf/metrics.out | grep -E "(utilization_gpu|memory_us
 3. 选择"指标"(Metrics)  
 4. 在指标命名空间中查找"Telegraf/"前缀的自定义指标
 5. 选择GPU相关指标进行可视化
-
-#### 4.6.2 常用 KQL 查询验证
-在 Log Analytics 中执行以下查询：
-```kql
-// 检查是否有数据写入
-AzureMetrics 
-| where TimeGenerated > ago(1h)
-| where MetricName startswith "Telegraf"
-| take 10
-
-// GPU 利用率趋势
-AzureMetrics
-| where TimeGenerated > ago(2h)
-| where MetricName == "Telegraf/nvidia_smi_utilization_gpu"
-| render timechart
-```
-
-### 4.7 故障排除指南
-#### 4.7.1 常见问题诊断表
-| 症状 | 可能原因 | 诊断命令 | 解决方案 |
-|------|----------|----------|----------|
-| **服务无法启动** | 配置文件语法错误 | `telegraf --config /etc/telegraf/telegraf.conf --test` | 检查配置语法，修复错误 |
-| **GPU 指标为空** | nvidia-smi 访问权限 | `sudo nvidia-smi` | 添加 telegraf 用户到 video 组 |
-| **Azure Monitor 认证失败** | 托管标识未配置 | 检查上述令牌获取命令 | 重新配置托管标识和角色 |
-| **指标延迟高** | 网络或配置问题 | `ping <region>.monitoring.azure.com` | 调整 timeout、检查网络 |
-| **部分指标缺失** | 驱动版本不兼容 | `nvidia-smi --help-query-gpu` | 移除不支持的查询字段 |
-
-#### 4.7.2 详细诊断步骤
-```bash
-# 1. 验证基础环境
-echo "=== 系统信息 ==="
-lsb_release -a
-uname -r
-
-echo "=== GPU 驱动状态 ==="
-nvidia-smi
-lsmod | grep nvidia
-
-echo "=== Telegraf 版本与配置 ==="
-telegraf --version
-sudo telegraf --config /etc/telegraf/telegraf.conf --test
-
-# 2. 权限检查
-echo "=== 用户权限 ==="
-groups telegraf
-ls -la /usr/bin/nvidia-smi
-ls -la /dev/nvidia*
-
-# 3. 网络连通性测试（国内用户改为 .azure.cn）
-echo "=== 网络测试 ==="
-curl -I https://eastus.monitoring.azure.com
-nslookup eastus.monitoring.azure.com
-
-# 4. 详细日志分析
-echo "=== Telegraf 详细日志 ==="
-sudo journalctl -u telegraf --since "10 minutes ago" --no-pager
-```
-
-#### 4.7.3 配置调优建议
-```bash
-# 高频监控场景（15秒间隔）
-# 在 [agent] 部分修改：
-# interval = "15s"
-# flush_interval = "15s"
-
-# 资源受限环境优化
-# 减少并发指标：
-# metric_batch_size = 500
-# metric_buffer_limit = 5000
-
-# 中国区域配置示例
-# [[outputs.azure_monitor]]
-# resource_id = "/subscriptions/.../virtualMachines/..."
-# region = "chinaeast2"  # 或其他中国区域
-```
-
-#### 4.7.4 日志分析技巧
-```bash
-# 过滤关键错误
-sudo journalctl -u telegraf | grep -E "(ERROR|WARN|authentication|network)"
-
-# 检查指标发送成功率
-sudo journalctl -u telegraf | grep -c "azure_monitor.*sent"
-sudo journalctl -u telegraf | grep -c "azure_monitor.*error"
-
-# 监控内存使用
-ps aux | grep telegraf
-sudo cat /proc/$(pgrep telegraf)/status | grep -E "(VmRSS|VmSize)"
-```
 
 ## 5. 参考与致谢
 - Microsoft Tech Community 原文：https://techcommunity.microsoft.com/blog/azurehighperformancecomputingblog/comprehensive-nvidia-gpu-monitoring-for-azure-n-series-vms-using-telegraf-with-a/4257402
