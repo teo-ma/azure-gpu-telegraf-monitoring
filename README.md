@@ -169,18 +169,24 @@ sudo reboot
 ```
 
 #### 4.1.3 启用 VM 托管标识（推荐）
+**方法1：通过 Azure 门户**
+1. 转到 Azure 门户中的虚拟机页面
+2. 在左侧菜单中选择"标识"
+3. 在"系统分配"选项卡中，将状态切换为"开启"
+4. 点击"保存"
+
+**方法2：通过 Azure CLI**
 ```bash
-# 使用 Azure CLI 启用托管标识
+# 启用托管标识
 az vm identity assign \
   --resource-group <your-resource-group> \
   --name <your-vm-name>
 
-# 分配监控指标发布者角色
-PRINCIPAL_ID=$(az vm show --resource-group <your-rg> --name <your-vm> --query identity.principalId -o tsv)
-az role assignment create \
-  --assignee $PRINCIPAL_ID \
-  --role "Monitoring Metrics Publisher" \
-  --scope /subscriptions/$(az account show --query id -o tsv)
+# 手动获取主体 ID 并分配角色
+# 1. 在 Azure 门户中找到 VM -> 标识 -> 对象(主体)ID
+# 2. 转到订阅 -> 访问控制(IAM) -> 添加角色分配
+# 3. 选择"Monitoring Metrics Publisher"角色
+# 4. 分配给VM的托管标识
 ```
 
 #### 4.1.4 网络与访问验证
@@ -233,7 +239,7 @@ echo "VM Name: $VM_NAME"
 
 **获取信息的方法：**
 - **资源组名称**：在 Azure 门户中查看 VM 所在的资源组
-- **订阅 ID**：在 Azure 门户 -> 订阅页面查看，或运行 `az account show --query id -o tsv`
+- **订阅 ID**：在 Azure 门户 -> 订阅页面查看（格式如：xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx）
 - **VM 名称**：在 Azure 门户中查看虚拟机名称
 
 #### 4.3.2 测试 GPU 访问
