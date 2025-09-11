@@ -1,0 +1,303 @@
+正式安装文档
+---------------安装 NVIDIA 驱动（包含 nvidia-smi）----------------
+
+
+1.验证驱动安装
+nvidia-smi
+
+2.验证 CUDA Toolkit
+nvcc --version
+
+3. 配置环境变量
+echo 'export PATH=/usr/local/cuda/bin:$PATH' >> ~/.bashrc
+echo 'export LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH' >> ~/.bashrc
+source ~/.bashrc
+
+4. 验证安装
+nvidia-smi        # 检查驱动和 GPU 状态
+nvcc --version    # 检查 CUDA Toolkit 版本
+
+#✅ 一键安装脚本（Ubuntu 示例）
+
+
+#!/bin/bash
+# 一键安装 NVIDIA 驱动 + CUDA Toolkit + 环境变量
+# 适用于 Ubuntu 20.04/22.04
+
+CUDA_VERSION="12.0"
+DRIVER_VERSION="525"
+
+echo "=== 更新系统 ==="
+sudo apt-get update && sudo apt-get upgrade -y
+
+echo "=== 安装依赖 ==="
+sudo apt-get install build-essential dkms wget -y
+
+echo "=== 安装 NVIDIA 驱动 ==="
+sudo apt-get install -y nvidia-driver-${DRIVER_VERSION}
+
+echo "=== 重启以加载驱动 ==="
+echo "请手动重启后再次运行此脚本继续安装 CUDA"
+read -p "按 Enter 继续（确认已重启）..."
+
+echo "=== 下载并安装 CUDA Toolkit ==="
+wget https://developer.download.nvidia.com/compute/cuda/${CUDA_VERSION}.0/local_installers/cuda_${CUDA_VERSION}.0_525.60.13_linux.run
+chmod +x cuda_${CUDA_VERSION}.0_525.60.13_linux.run
+sudo ./cuda_${CUDA_VERSION}.0_525.60.13_linux.run --silent --toolkit
+
+echo "=== 配置环境变量 ==="
+echo 'export PATH=/usr/local/cuda/bin:$PATH' | sudo tee -a /etc/profile
+echo 'export LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH' | sudo tee -a /etc/profile
+source /etc/profile
+
+echo "=== 验证安装 ==="
+nvidia-smi
+nvcc --version
+
+echo "✅ 安装完成！"
+
+
+
+5.✅ 注意事项
+
+第一次运行后会提示重启，因为驱动安装需要重启才能生效。
+重启后，再次运行脚本，它会继续安装 CUDA Toolkit 并配置环境变量。
+如果 VM 已安装驱动，可以跳过驱动安装部分。
+如果要跑 PyTorch/TensorFlow，需确认框架支持的 CUDA 版本（例如 PyTorch 2.2 推荐 CUDA 12.1）。
+Windows 系统可以使用 NVIDIA 官方安装包，步骤类似。
+
+6. 在你的 Azure GPU VM 上执行：
+
+nano install_cuda.sh
+chmod +x install_cuda.sh
+./install_cuda.sh
+
+7.验证
+nvidia-smi
+nvcc --version
+
+
+--------------启用托管标识-------------------------
+# 使用 Azure CLI（需要有权限的账户）
+az vm identity assign \
+  --resource-group rg-vm-t4-2 \
+  --name vm-t4-2
+
+# 分配监控指标发布者角色
+PRINCIPAL_ID=$(az vm show --resource-group rg-vm-t4-2 --name vm-t4-2 --query identity.principalId -o tsv)
+az role assignment create \
+  --assignee $PRINCIPAL_ID \
+  --role "Monitoring Metrics Publisher" \
+  --scope /subscriptions/$(az account show --query id -o tsv)
+
+
+#---------------------安装telegraf----------------------------------------
+# 进入临时目录
+cd /tmp
+
+# 下载 Telegraf DEB 包
+wget https://dl.influxdata.com/telegraf/releases/telegraf_1.31.3-1_amd64.deb
+
+# 安装
+sudo dpkg -i telegraf_1.31.3-1_amd64.deb
+
+# 修复依赖（如果需要）
+sudo apt --fix-broken install -y
+
+# 验证安装
+telegraf --version
+
+------------配置Azure Monitor---------------
+修复 Azure Monitor 输出配置
+1. 首先检查 Telegraf 版本和可用的输出插件：
+# 检查 Telegraf 版本
+telegraf --version
+
+# 查看 Azure Monitor 插件的配置选项
+telegraf --output-filter azure_monitor config
+
+2. 获取 VM 的资源组和托管标识信息：
+# 获取资源组名称
+RESOURCE_GROUP=$(curl -s -H Metadata:true --noproxy "*" "http://169.254.169.254/metadata/instance?api-version=2021-02-01" | python3 -c "import sys, json; print(json.load(sys.stdin)['compute']['resourceGroupName'])")
+echo "Resource Group: $RESOURCE_GROUP"
+
+# 获取订阅 ID
+SUBSCRIPTION_ID=$(curl -s -H Metadata:true --noproxy "*" "http://169.254.169.254/metadata/instance?api-version=2021-02-01" | python3 -c "import sys, json; print(json.load(sys.stdin)['compute']['subscriptionId'])")
+echo "Subscription ID: $SUBSCRIPTION_ID"
+
+# 获取 VM 名称
+VM_NAME=$(curl -s -H Metadata:true --noproxy "*" "http://169.254.169.254/metadata/instance?api-version=2021-02-01" | python3 -c "import sys, json; print(json.load(sys.stdin)['compute']['name'])")
+echo "VM Name: $VM_NAME"
+
+
+3. 创建正确的 Telegraf 配置：
+# 创建新的配置文件
+sudo tee /etc/telegraf/telegraf.conf > /dev/null <<EOF
+# Telegraf Configuration for Azure Monitor with GPU Monitoring
+
+[global_tags]
+  vm_name = "$VM_NAME"
+  resource_group = "$RESOURCE_GROUP"
+
+[agent]
+  interval = "30s"
+  round_interval = true
+  metric_batch_size = 1000
+  metric_buffer_limit = 10000
+  collection_jitter = "0s"
+  flush_interval = "30s"
+  flush_jitter = "0s"
+  precision = ""
+  debug = false
+  quiet = false
+  logfile = "/var/log/telegraf/telegraf.log"
+  hostname = ""
+  omit_hostname = false
+
+# NVIDIA GPU Monitoring
+[[inputs.nvidia_smi]]
+  ## Path to nvidia-smi binary
+  bin_path = "/usr/bin/nvidia-smi"
+  
+  ## Timeout for GPU polling
+  timeout = "10s"
+
+# System Performance Metrics
+[[inputs.cpu]]
+  percpu = true
+  totalcpu = true
+  collect_cpu_time = false
+  report_active = false
+
+[[inputs.disk]]
+  ignore_fs = ["tmpfs", "devtmpfs", "devfs", "iso9660", "overlay", "aufs", "squashfs"]
+
+[[inputs.diskio]]
+
+[[inputs.mem]]
+
+[[inputs.system]]
+
+# Azure Monitor Output
+[[outputs.azure_monitor]]
+  ## Azure Resource ID
+  resource_id = "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Compute/virtualMachines/$VM_NAME"
+  
+  ## Azure region (optional - will auto-detect)
+  # region = "eastus"
+  
+  ## Namespace prefix for metrics
+  namespace_prefix = "Telegraf/"
+  
+  ## Timeout for HTTP writes
+  timeout = "20s"
+
+# Local file output for debugging
+[[outputs.file]]
+  files = ["/var/log/telegraf/metrics.out"]
+  rotation_interval = "24h"
+  rotation_max_archives = 5
+  data_format = "json"
+EOF
+
+4. 设置环境变量以避免 DBUS 警告：
+# 为 Telegraf 服务设置环境变量
+sudo mkdir -p /etc/systemd/system/telegraf.service.d/
+sudo tee /etc/systemd/system/telegraf.service.d/override.conf > /dev/null <<'EOF'
+[Service]
+Environment="DBUS_SESSION_BUS_ADDRESS=/dev/null"
+Environment="AZURE_RESOURCE_ID=auto"
+EOF
+
+# 重新加载 systemd 配置
+sudo systemctl daemon-reload
+
+5. 测试配置：
+# 设置环境变量并测试
+export DBUS_SESSION_BUS_ADDRESS=/dev/null
+sudo -E telegraf --config /etc/telegraf/telegraf.conf --test --input-filter nvidia_smi
+
+6. 如果 Azure Monitor 输出仍有问题，使用 InfluxDB 格式输出：
+# 创建替代配置（使用 HTTP 输出到 Azure Monitor）
+sudo tee /etc/telegraf/telegraf.d/azure-custom.conf > /dev/null <<'EOF'
+# Alternative Azure Monitor output using HTTP
+[[outputs.http]]
+  ## URL for Azure Monitor custom metrics endpoint
+  url = "https://eastus.monitoring.azure.com/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Compute/virtualMachines/$VM_NAME/metrics"
+  
+  ## Timeout for HTTP request
+  timeout = "20s"
+  
+  ## HTTP method
+  method = "POST"
+  
+  ## Data format to output
+  data_format = "json"
+  
+  ## Additional HTTP headers
+  [outputs.http.headers]
+    Content-Type = "application/json"
+    Authorization = "Bearer $TOKEN"
+EOF
+
+7. 重启并验证服务：
+# 创建日志目录
+sudo mkdir -p /var/log/telegraf
+sudo chown telegraf:telegraf /var/log/telegraf
+
+# 重启服务
+sudo systemctl restart telegraf
+
+# 检查状态
+sudo systemctl status telegraf
+
+# 查看日志
+sudo journalctl -u telegraf -n 100 --no-pager
+
+# 查看指标输出文件
+sudo tail -f /var/log/telegraf/metrics.out
+
+8. 验证 GPU 指标收集：
+# 手动测试 GPU 指标
+export DBUS_SESSION_BUS_ADDRESS=/dev/null
+sudo -E telegraf --config /etc/telegraf/telegraf.conf --input-filter nvidia_smi --output-filter file --test --once
+
+配置现在应该可以正常工作。Azure Monitor 输出将使用 VM 的托管标识自动进行身份验证（如果已配置）。如果托管标识未配置，您可能需要使用服务主体凭据。
+
+---------------后续步骤------------------
+
+1. 启动 Telegraf 服务持续收集数据：
+# 启动并启用 Telegraf 服务
+sudo systemctl enable telegraf
+sudo systemctl restart telegraf
+
+# 验证服务状态
+sudo systemctl status telegraf
+
+2. 验证数据是否写入文件：
+# 查看输出文件
+sudo tail -f /var/log/telegraf/metrics.out
+
+3. 配置 Azure Monitor 集成：
+# 检查托管标识是否已启用
+curl -H Metadata:true --noproxy "*" "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://monitoring.azure.com/"
+
+4. 测试 GPU 负载时的指标：
+# 运行 GPU 测试负载
+nvidia-smi dmon -s pucvmet -c 10
+
+# 或使用 GPU burn 测试
+git clone https://github.com/wilicc/gpu-burn
+cd gpu-burn
+make
+./gpu_burn 10  # 运行 10 秒
+
+# 再次检查 Telegraf 指标
+sudo telegraf --config /etc/telegraf/telegraf.conf --test --input-filter nvidia_smi --once
+
+5. 在 Azure 门户中查看指标：
+   a.访问 Azure 门户
+   b.导航到您的 VM (vm-t4-2)
+   c.选择 "指标" (Metrics)
+   d.查找以 "Telegraf/" 为前缀的自定义指标
+数据收集正常工作！现在 Telegraf 可以持续监控您的 GPU 并将数据发送到 Azure Monitor。
