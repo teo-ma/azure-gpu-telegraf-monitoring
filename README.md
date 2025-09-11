@@ -1,14 +1,14 @@
-# Nvidia GPU Monitoring Using Telegraf with Azure Monitor
+# Azure NVIDIA GPU Monitoring Using Telegraf with Azure Monitor
 
 
 ---
 ## 目录
-- [Nvidia GPU Monitoring Using Telegraf with Azure Monitor](#nvidia-gpu-monitoring-using-telegraf-with-azure-monitor)
+- [Azure NVIDIA GPU Monitoring Using Telegraf with Azure Monitor](#azure-nvidia-gpu-monitoring-using-telegraf-with-azure-monitor)
   - [目录](#目录)
   - [1. 为什么需要第三方开源组件监控 Azure GPU？](#1-为什么需要第三方开源组件监控-azure-gpu)
-    - [背景：开源模型推动 AI 民主化](#背景开源模型推动-ai-民主化)
-    - [统一监控体验的重要性](#统一监控体验的重要性)
-    - [解决方案：第三方开源组件集成](#解决方案第三方开源组件集成)
+    - [Azure Monitor 的 GPU 监控局限性](#azure-monitor-的-gpu-监控局限性)
+    - [统一监控体验的需求](#统一监控体验的需求)
+    - [第三方开源组件的解决方案](#第三方开源组件的解决方案)
   - [2. 什么是 Telegraf？](#2-什么是-telegraf)
   - [3. 方案架构概览](#3-方案架构概览)
     - [3.1 架构说明](#31-架构说明)
@@ -39,27 +39,37 @@
 
 ---
 ## 1. 为什么需要第三方开源组件监控 Azure GPU？
-### 背景：开源模型推动 AI 民主化
-近年来，开源大语言模型（如 LLaMA、Mistral、Qwen 等）与推理框架（如 vLLM、TensorRT-LLM、Transformers）的能力快速提升，大大降低了客户使用 AI 的门槛。企业和开发者无需专业的 AI 专家或机器学习工程师，即可在 Azure N 系列虚拟机上部署和管理高性能的 AI 模型推理平台。这种普及化趋势使得 GPU 推理监控变得更加重要且亟需简化。
 
-### 统一监控体验的重要性
-理想的监控方案应提供云服务组件的统一监控体验，将 CPU、GPU、内存、存储、网络等指标集成到同一平台。Azure Monitor 作为 Azure 原生监控服务，为客户提供了这种统一体验。然而，**默认情况下，Azure Monitor 无法直接监控 GPU 的关键指标**（如利用率、显存占用、温度、功耗、时钟频率等），这些细粒度指标只能通过客体 OS 内的 NVIDIA 驱动（nvidia-smi / DCGM）获取。
+### Azure Monitor 的 GPU 监控局限性
+**Azure Monitor 不提供对 GPU 的直接监控**。虽然 Azure Monitor 作为 Azure 原生监控服务，能够很好地监控 CPU、内存、存储、网络等基础设施指标，但默认情况下无法获取 GPU 的关键性能指标，如：
+- GPU 核心利用率
+- 显存使用率和总量
+- GPU 温度和功耗
+- 时钟频率
+- 进程级显存占用
 
-### 解决方案：第三方开源组件集成
-本文提供的解决方案通过轻量级第三方开源监控组件（Telegraf）监控 Azure 上的 NVIDIA GPU，并将监控数据无缝集成到 Azure Monitor，实现：
+这些细粒度的 GPU 指标只能通过虚拟机内部的 NVIDIA 驱动工具（如 nvidia-smi、DCGM）获取。
 
-**技术优势：**
-- **即插即用**：单一二进制 + 插件配置，无需复杂编程或专业运维团队。
-- **指标全面**：抓取 GPU 核心利用率、显存使用、显存总量、计算模式、功耗、温度、风扇转速、进程级显存占用等。
-- **格式标准化**：统一转换为 Influx Line Protocol，输出到 Azure Monitor（Log Analytics / Metrics / Event Hub / Storage 等）。
-- **统一管理**：同一代理同时收集 CPU、内存、磁盘、网络、高级系统指标，降低运维复杂度。
-- **多云一致性**：跨 Azure Global 与 China、甚至本地或其他云保持统一监控形态。
+### 统一监控体验的需求
+理想的监控方案应该将所有基础设施指标集成到同一平台，提供统一的监控体验。对于使用 GPU 进行 AI/ML 工作负载的企业来说，能够在 Azure Monitor 中同时查看 CPU、内存、网络和 GPU 指标至关重要。
 
-**针对 T4（NVIDIA Turing Tensor Core）的典型监控需求：**
-- **推理性能**：GPU 利用率波动是否符合模型推理预期？
-- **资源瓶颈**：显存占用是否接近 16GB 上限，影响并发推理？
-- **热管理**：温度和功耗是否接近限制导致性能降频？
-- **多租户场景**：多进程或多模型部署是否发生资源争用？
+### 第三方开源组件的解决方案
+通过 Telegraf 等轻量级开源监控组件，我们可以：
+
+**收集全面的 GPU 指标**：
+- 利用 nvidia-smi 或 DCGM 获取详细的 GPU 性能数据
+- 支持所有 NVIDIA GPU 型号（包括 Tesla、RTX、Quadro 等系列）
+- 实时监控 GPU 利用率、显存占用、温度、功耗等关键指标
+
+**集成到 Azure Monitor**：
+- 将 GPU 指标标准化为 Influx Line Protocol 格式
+- 通过 Azure Monitor 输出插件直接发送到 Log Analytics
+- 实现与其他 Azure 资源指标的统一管理和可视化
+
+**简化运维管理**：
+- 单一代理同时收集系统和 GPU 指标
+- 插件化配置，无需复杂编程
+- 支持容器化部署和 systemd 服务管理
 
 ## 2. 什么是 Telegraf？
 Telegraf 是 InfluxData 开源的轻量级、插件驱动（inputs / processors / aggregators / outputs）数据采集代理：
@@ -74,7 +84,7 @@ Telegraf 是 InfluxData 开源的轻量级、插件驱动（inputs / processors 
 
 ## 3. 方案架构概览
 ### 3.1 架构说明
-1. Azure N 系列（含 T4）VM 安装 NVIDIA 驱动（官方驱动 / CUDA Toolkit / DCGM 可选）。
+1. Azure N 系列 GPU VM 安装 NVIDIA 驱动（官方驱动 / CUDA Toolkit / DCGM 可选）。
 2. 在 VM 上部署 Telegraf：
    - 使用 `inputs.exec` 周期性 (例如 10s) 调用 `nvidia-smi` 输出核心指标。
    - 解析并转换为度量字段（float/int）。
@@ -88,7 +98,7 @@ Telegraf 是 InfluxData 开源的轻量级、插件驱动（inputs / processors 
 ```
 +----------------------+          +--------------------------+
 |  Azure N-Series VM   |          |   Azure Monitor / LA     |
-| (T4 GPU, Linux)      |          |  (Log Analytics Workspace)|
+| (NVIDIA GPU, Linux)  |          |  (Log Analytics Workspace)|
 |----------------------|          |--------------------------|
 |  nvidia-smi / DCGM   |  metrics |  Ingest via HTTP /       |
 |      (GPU stats)     +--------->|  Azure Monitor output    |
@@ -105,7 +115,7 @@ Telegraf 是 InfluxData 开源的轻量级、插件驱动（inputs / processors 
 ## 4. 配置指南
 ### 4.1 前置条件与环境准备
 #### 4.1.1 Azure VM 创建
-- 已创建 Azure N 系列 GPU VM（含 T4，如 Standard_NC4as_T4_v3 / NC8as_T4_v3 等）
+- 已创建 Azure N 系列 GPU VM（如 Standard_NC 系列、Standard_ND 系列、Standard_NV 系列等）
 - 操作系统推荐：Ubuntu 20.04/22.04 LTS
 - 确保 VM 具有足够权限访问 Azure Monitor
 
@@ -248,8 +258,8 @@ echo "VM Name: $VM_NAME"
 nvidia-smi
 nvidia-smi --query-gpu=index,name,uuid,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,power.draw,power.limit --format=csv,noheader,nounits
 
-# 示例输出：
-# 0, Tesla T4, GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee, 55, 72, 40, 15109, 6243, 56.84, 70.00
+# 示例输出（不同GPU型号会显示不同信息）：
+# 0, Tesla V100-SXM2-16GB, GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee, 45, 85, 60, 16160, 8243, 156.84, 300.00
 ```
 
 ### 4.4 Telegraf 完整配置
