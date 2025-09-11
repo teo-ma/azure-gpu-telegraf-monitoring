@@ -35,7 +35,8 @@
     - [4.6 Azure Monitor 集成验证](#46-azure-monitor-集成验证)
       - [4.6.1 在 Azure 门户检查指标](#461-在-azure-门户检查指标)
   - [5. 参考与致谢](#5-参考与致谢)
-  - [6. 后续扩展建议](#6-后续扩展建议)
+  - [6. 详细文档](#6-详细文档)
+  - [7. 后续扩展建议](#7-后续扩展建议)
 
 ---
 ## 1. 为什么需要第三方开源组件监控 Azure GPU？
@@ -416,7 +417,18 @@ sudo tail -f /var/log/telegraf/metrics.out | grep -E "(utilization_gpu|memory_us
 - Azure Monitor / Log Analytics / Data Collector API
 - NVIDIA nvidia-smi 文档
 
-## 6. 后续扩展建议
+## 6. 详细文档
+📚 更多详细文档请查看 [docs/](docs/) 目录：
+
+- [📋 文档索引](docs/README.md) - 完整文档列表和导航
+- [⚡ 快速开始](docs/01-quick-start.md) - 15分钟快速部署指南
+- [🔧 高级配置](docs/02-advanced-configuration.md) - 深度配置选项
+- [📊 Grafana集成](docs/04-grafana-dashboards.md) - 可视化仪表板
+- [🚨 智能告警](docs/05-azure-monitor-alerts.md) - 告警规则配置
+- [🐳 容器化部署](docs/06-containerized-deployment.md) - Kubernetes/Docker部署
+- [🔍 故障排除](docs/07-troubleshooting.md) - 问题诊断指南
+
+## 7. 后续扩展建议
 - DCGM Exporter + Prometheus 指标。
 - Managed Grafana Dashboard JSON 模板。
 - 告警（低 GPU 高显存 / 高温高功耗 / 显存碎片）。
